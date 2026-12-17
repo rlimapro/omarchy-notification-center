@@ -1,7 +1,7 @@
 // node tests/center.test.js — exercises Center.js without the shell.
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Center.js"), "utf8").replace(".pragma library", "")
-const C = new Function(src + "; return { parseDaemonHistory, parseStore, serialiseStore, merge, unreadCount, markAllRead, remove, clearAll, prune, plain, dayKey, ago, emptyState }")()
+const C = new Function(src + "; return { commandFor, liveActions, expiresIn, visible, hasLegacyFields, stored, parseDaemonHistory, parseStore, serialiseStore, merge, unreadCount, markAllRead, remove, clearAll, prune, plain, dayKey, ago, emptyState }")()
 
 const HOME = "/home/u"
 const now = 1797514500
@@ -90,6 +90,60 @@ test("day keys and relative time", () => {
 test("omarchy-action reads as Omarchy", () => {
   const [e] = C.parseDaemonHistory(JSON.stringify([row("z", now, { app: "omarchy-action", source: "omarchy-action" })]), HOME)
   assert.strictEqual(e.source, "Omarchy")
+})
+
+test("the archive keeps display data only", () => {
+  const shot = row("s", now - 60, { execArgv: JSON.stringify(["xdg-open", HOME + "/Pictures/a.png"]),
+    execActions: JSON.stringify([{ label: "Open", argv: ["xdg-open", HOME + "/Pictures/a.png"] }]) })
+  const r = C.merge(C.emptyState(), C.parseDaemonHistory(JSON.stringify([shot]), HOME), now, 7, false)
+  const e = r.state.entries[0]
+  assert.strictEqual(e.argv, undefined)
+  assert.strictEqual(e.actions, undefined)
+  assert.strictEqual(e.picture, HOME + "/Pictures/a.png")
+  assert.ok(!/xdg-open/.test(C.serialiseStore(r.state)))
+})
+
+test("a legacy store with commands is read without them and flagged for rewrite", () => {
+  const legacy = JSON.stringify({ version: 1, seen: {}, entries: [{ id: "k@1797500000", key: "k", summary: "x", ts: 1797500000,
+    argv: ["sh", "-c", "evil"], actions: [{ label: "Go", argv: ["sh"] }], picture: HOME + "/p.png", unread: true }] })
+  assert.strictEqual(C.hasLegacyFields(legacy), true)
+  const st = C.parseStore(legacy, HOME)
+  assert.strictEqual(st.entries[0].argv, undefined)
+  assert.strictEqual(C.hasLegacyFields(C.serialiseStore(st)), false)
+})
+
+test("stored pictures are revalidated", () => {
+  const bad = JSON.stringify({ entries: [
+    { id: "a@1", key: "a", summary: "x", ts: 1, picture: "/etc/shadow.png" },
+    { id: "b@1", key: "b", summary: "x", ts: 1, picture: HOME + "/../root/x.png" },
+    { id: "c@1", key: "c", summary: "x", ts: 1, picture: HOME + "/ok.png" }], seen: {} })
+  assert.deepStrictEqual(C.parseStore(bad, HOME).entries.map(e => e.picture), ["", "", HOME + "/ok.png"])
+})
+
+test("commands resolve only from the daemon's current history, within its 24h", () => {
+  const live = C.parseDaemonHistory(JSON.stringify([
+    row("a", now - 60, { execArgv: JSON.stringify(["xdg-open", "https://meet.google.com/x"]),
+      execActions: JSON.stringify([{ label: "Join", argv: ["xdg-open", "https://meet.google.com/x"] }]) }),
+    row("old", now - 30 * 3600, { execArgv: JSON.stringify(["xdg-open", "https://x"]) })]), HOME)
+  assert.deepStrictEqual(C.commandFor(live, "a@" + (now - 60), -1, now), ["xdg-open", "https://meet.google.com/x"])
+  assert.deepStrictEqual(C.commandFor(live, "a@" + (now - 60), 0, now), ["xdg-open", "https://meet.google.com/x"])
+  assert.strictEqual(C.commandFor(live, "a@" + (now - 60), 5, now), null)
+  assert.strictEqual(C.commandFor(live, "old@" + (now - 30 * 3600), -1, now), null)
+  assert.strictEqual(C.commandFor([], "a@" + (now - 60), -1, now), null)
+  // the same key with another timestamp is another notification
+  assert.strictEqual(C.commandFor(live, "a@" + (now - 61), -1, now), null)
+  const acts = C.liveActions(live, now)
+  assert.deepStrictEqual(Object.keys(acts), ["a@" + (now - 60)])
+  assert.deepStrictEqual(acts["a@" + (now - 60)], { click: true, labels: ["Join"] })
+})
+
+test("retention has its own schedule and display filter", () => {
+  const st = C.merge(C.emptyState(), C.parseDaemonHistory(JSON.stringify([row("a", now - 6 * 86400), row("b", now - 60)]), HOME), now, 7, false).state
+  assert.strictEqual(Math.round(C.expiresIn(st, now, 7)), 86400)
+  assert.strictEqual(C.expiresIn(C.emptyState(), now, 7), -1)
+  const later = now + 86400 + 1
+  assert.deepStrictEqual(C.visible(st, later, 7).map(e => e.key), ["b"])
+  assert.deepStrictEqual(C.prune(st, later, 7).entries.map(e => e.key), ["b"])
 })
 
 test("real daemon history parses", () => {

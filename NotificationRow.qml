@@ -23,7 +23,9 @@ Item {
   signal actionPressed(int index)
   signal removed()
 
-  readonly property bool clickable: !!entry.argv
+  // What the daemon still lets this entry do; the archive itself holds no commands.
+  property bool clickable: false
+  property var actionLabels: []
   readonly property bool hot: hover.hovered
   readonly property string iconSource: {
     if (!entry.appIcon) return ""
@@ -184,17 +186,17 @@ Item {
 
       Flow {
         width: parent.width
-        visible: row.entry.actions.length > 0
+        visible: row.actionLabels.length > 0
         spacing: Style.space(6)
         topPadding: Style.space(4)
 
         Repeater {
-          model: row.entry.actions
+          model: row.actionLabels
 
           Button {
             required property var modelData
             required property int index
-            text: modelData.label
+            text: modelData
             fontSize: Style.font.bodySmall
             bordered: true
             foreground: row.foreground

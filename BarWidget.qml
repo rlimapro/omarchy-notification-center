@@ -41,16 +41,26 @@ BarWidget {
   property var center: Center.emptyState()
   readonly property int unread: Center.unreadCount(center)
   readonly property int total: center.entries.length
+  // Which archived entries the daemon still lets act, refreshed as it changes
+  // and while the popup is open.
+  readonly property var actionable: Center.liveActions(daemonRows, nowTick)
+
+  // bin/store checks that the archive's directory and file are the user's own
+  // and private (700/600, no symlinks or extra hard links) before anything is
+  // read, and every write goes back through it. If it refuses, the center
+  // stays empty and says why in its tooltip.
+  readonly property string storeScript: Qt.resolvedUrl("bin/store").toString().replace(/^file:\/\//, "")
+  property bool storeRefused: false
 
   Process {
     id: prepare
-    // The store must exist before it can be watched; an empty one reads as
-    // "first run".
-    command: ["bash", "-c", "umask 077 && mkdir -p -- \"$1\" && : >>\"$1/center.json\"",
-              "notification-center-state", root.stateDir]
+    command: [root.storeScript, "check", root.stateDir]
+    stderr: StdioCollector { id: prepareErrors }
     onExited: function(code) {
       root.storeReady = code === 0
-      if (root.storeReady) Qt.callLater(root.reload)
+      root.storeRefused = code !== 0
+      if (code !== 0) console.warn("notification-center:", String(prepareErrors.text).trim())
+      else Qt.callLater(root.reload)
     }
   }
   Component.onCompleted: if (home) prepare.running = true
@@ -61,13 +71,35 @@ BarWidget {
     onTextChanged: root.reload()
   }
 
-  FileView {
-    id: storeWriter
-    path: root.storeReady ? root.storePath : ""
-    atomicWrites: true
-    printErrors: false
-    preload: false
-    blockWrites: true
+  // Writes are queued: the newest state wins, and one write runs at a time.
+  property string pendingText: ""
+  property bool writeQueued: false
+
+  Process {
+    id: writer
+    property string payload: ""
+    command: [root.storeScript, "write", root.stateDir]
+    stderr: StdioCollector { id: writerErrors }
+    onStarted: {
+      write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
+    onExited: function(code) {
+      if (code !== 0) {
+        console.warn("notification-center: store write failed:", String(writerErrors.text).trim())
+        if (code === 3) { root.storeReady = false; root.storeRefused = true }
+      }
+      if (root.writeQueued) Qt.callLater(root.flushWrite)
+    }
+  }
+
+  function flushWrite() {
+    if (!writeQueued || writer.running || !storeReady) return
+    writeQueued = false
+    writer.payload = pendingText
+    writer.stdinEnabled = true
+    writer.running = true
   }
 
   WatchedFile {
@@ -75,6 +107,9 @@ BarWidget {
     path: root.storeReady ? root.daemonDir + "/history.json" : ""
     onTextChanged: root.ingest()
   }
+  // The daemon's rows as they stand, commands included. They stay in memory:
+  // a click resolves its command here by id, never from the archive.
+  readonly property var daemonRows: Center.parseDaemonHistory(daemonHistory.text, home)
 
   WatchedFile {
     id: quietFile
@@ -89,15 +124,22 @@ BarWidget {
 
   function reload() {
     if (!storeReady) return
-    var parsed = Center.parseStore(storeFile.text, home)
+    var text = storeFile.text
+    var parsed = Center.parseStore(text, home)
     firstRun = parsed === null
     center = parsed || Center.emptyState()
     loaded = true
+    // A store an older version wrote may hold command vectors: rewrite it
+    // with display data only.
+    if (parsed && Center.hasLegacyFields(text)) save(center)
     ingest()
+    pruneNow()
   }
 
   function ingest() {
     if (!loaded) return
+    // Parsed here rather than read from daemonRows: this runs from the same
+    // change signal that binding hangs off, which may not have updated yet.
     var incoming = Center.parseDaemonHistory(daemonHistory.text, home)
     var result = Center.merge(center, incoming, Date.now() / 1000, retentionDays, firstRun)
     if (result.changed || firstRun) save(result.state)
@@ -106,10 +148,38 @@ BarWidget {
 
   function save(next) {
     center = next
-    if (storeReady) storeWriter.setText(Center.serialiseStore(next))
+    if (!storeReady) return
+    pendingText = Center.serialiseStore(next)
+    writeQueued = true
+    flushWrite()
   }
 
-  onRetentionDaysChanged: if (loaded) save(Center.prune(center, Date.now() / 1000, retentionDays))
+  // Retention runs on its own clock, not only when a notification arrives:
+  // a timer is armed for when the oldest entry expires (checked at least
+  // hourly, so a suspend cannot push it far), and opening the popup prunes too.
+  Timer {
+    id: pruneTimer
+    repeat: false
+    onTriggered: root.pruneNow()
+  }
+
+  function pruneNow() {
+    if (!loaded) return
+    var now = Date.now() / 1000
+    var next = Center.prune(center, now, retentionDays)
+    if (next.entries.length !== center.entries.length) save(next)
+    schedulePrune()
+  }
+
+  function schedulePrune() {
+    var seconds = Center.expiresIn(center, Date.now() / 1000, retentionDays)
+    if (seconds < 0) { pruneTimer.stop(); return }
+    pruneTimer.interval = Math.max(1000, Math.min(seconds * 1000 + 1000, 3600000))
+    pruneTimer.restart()
+  }
+
+  onCenterChanged: if (loaded) schedulePrune()
+  onRetentionDaysChanged: pruneNow()
 
   function markAllRead() {
     var next = Center.markAllRead(center)
@@ -118,14 +188,17 @@ BarWidget {
   function clearAll() { save(Center.clearAll(center)) }
   function removeEntry(id) { save(Center.remove(center, id)) }
 
-  function runArgv(argv) {
+  // index -1 is the notification's click, 0.. its buttons. The command comes
+  // from the daemon's current history, only while the daemon still keeps it.
+  function runCommand(id, index) {
+    var argv = Center.commandFor(daemonRows, id, index, Date.now() / 1000)
     if (argv && argv.length) Util.execArgv(argv)
   }
 
   // ------------------------------------------------------------ popup
   property bool popupOpen: false
   readonly property bool opened: popupOpen
-  function open() { nowTick = Date.now() / 1000; popupOpen = true }
+  function open() { nowTick = Date.now() / 1000; pruneNow(); popupOpen = true }
   function close() {
     if (!popupOpen) return
     popupOpen = false
@@ -163,8 +236,9 @@ BarWidget {
     const _ = strings.language
     const out = []
     let last = ""
-    for (let i = 0; i < center.entries.length; i++) {
-      const e = center.entries[i]
+    const shown = Center.visible(center, nowTick, retentionDays)
+    for (let i = 0; i < shown.length; i++) {
+      const e = shown[i]
       const day = Center.dayKey(e.ts, nowTick)
       out.push({ entry: e, header: day !== last ? dayTitle(day, e.ts) : "" })
       last = day
@@ -184,7 +258,7 @@ BarWidget {
       ? root.glyph + " " + Commons.I18n.formatNumber(Math.min(root.unread, 99)) + (root.unread > 99 ? "+" : "")
       : root.glyph
     active: root.unread > 0
-    tooltipText: (root.unread > 0
+    tooltipText: root.storeRefused ? strings.t("tooltip.storeRefused").arg(root.stateDir) : (root.unread > 0
       ? strings.tn("tooltip.unread", root.unread).arg(Commons.I18n.formatNumber(root.unread))
       : strings.t("tooltip.none"))
       + (root.doNotDisturb ? "\n" + strings.t("tooltip.dnd") : "")
@@ -329,8 +403,10 @@ BarWidget {
                 timeText: root.timeText(item.modelData.entry.ts)
                 showPicture: root.showPictures
                 appLibrary: root.bar && root.bar.shell ? root.bar.shell.appLibrary : null
-                onActivated: { root.runArgv(entry.argv); root.close() }
-                onActionPressed: function(index) { root.runArgv(entry.actions[index].argv); root.close() }
+                clickable: !!(root.actionable[entry.id] && root.actionable[entry.id].click)
+                actionLabels: root.actionable[entry.id] ? root.actionable[entry.id].labels : []
+                onActivated: { root.runCommand(entry.id, -1); root.close() }
+                onActionPressed: function(index) { root.runCommand(entry.id, index); root.close() }
                 onRemoved: root.removeEntry(entry.id)
               }
             }

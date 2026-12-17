@@ -14,7 +14,8 @@ there is no place to look back at what arrived. This plugin adds one:
   unread; one you clicked or dismissed is not. The bell turns into a badge, in the
   theme's alert color, with the count beside it.
 - **Popup list** grouped by day, newest first: click a row to do what the toast would
-  have done (open the screenshot, join the Meet…), use its buttons, or × to forget it.
+  have done (open the screenshot, join the Meet…) or use its buttons, for a day, while
+  Omarchy still knows the notification; × forgets it.
 - **Clear all**, **mark all as read**, and a **Do Not Disturb** toggle in the header.
 - Screenshot thumbnails right in the list.
 - Kept for 7 days by default (1–90, in the widget's settings), up to 300 entries.
@@ -46,10 +47,22 @@ bindd = SUPER ALT, N, Notification center, exec, omarchy-shell io.github.rlimapr
 
 The daemon writes each notification that closes to
 `~/.local/state/omarchy/notifications/history.json` (secrets such as verification codes
-are already redacted there). The widget watches that file and copies new entries into
-its own store, `~/.local/state/omarchy-notification-center/center.json` (mode 600),
-which keeps the read marks and survives the daemon's 24-hour limit. Nothing leaves the
-machine and no extra process runs: the widget only reacts to file changes.
+are already redacted there). The widget only reads that file, and copies the display
+part of new entries (app, icon, text, time, screenshot path, read mark) into its own
+archive, `~/.local/state/omarchy-notification-center/center.json`, which outlives the
+daemon's 24-hour limit. Nothing leaves the machine.
+
+- **Actions are never archived.** A row's click and buttons are looked up, by the
+  daemon's own id for that notification, in the daemon's current history, and only
+  while the daemon would still keep it (24 hours). Older entries show no buttons.
+- **Retention runs on its own schedule**: a timer is armed for when the oldest entry
+  expires (checked at least hourly) and opening the list prunes too, so nothing
+  outlives the setting on screen or on disk.
+- **The archive stays private.** `bin/store` checks the directory and file before
+  anything is read (owned by you, a real directory and regular file, no symlinks or
+  extra hard links, mode 700 and 600) and refuses to go on otherwise; the bell's tooltip
+  then says so. Every write goes through it: a temporary file in the private directory,
+  renamed over the archive.
 
 A notification shows up in the center once its toast has closed: right away for one
 held back by Do Not Disturb, or after its few seconds on screen otherwise.

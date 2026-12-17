@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.rlimapro.notification-center",
   "name": "Notification Center",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "rlimapro",
   "description": "A notification center for the bar: every notification that left the screen (apps, system, screenshots, what Do Not Disturb held back), kept for days, with unread marks, actions, and clear all.",
   "kinds": [

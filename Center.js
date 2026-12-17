@@ -12,6 +12,12 @@ var MAX_RETENTION_DAYS = 90
 // file cannot bring it back. The daemon forgets after 24h; two days is ample.
 var SEEN_HOURS = 48
 var MAX_FILE_CHARS = 4 * 1024 * 1024
+// The daemon's own retention (Store.js RETENTION_HOURS). A notification's
+// command is only ever taken from the daemon's current history, and only while
+// the daemon would still keep that row; the center's archive never holds one.
+var DAEMON_RETENTION_HOURS = 24
+// What an archived entry holds: display data only.
+var STORED = ["id", "key", "app", "source", "appIcon", "glyph", "summary", "body", "urgency", "ts", "picture", "unread"]
 
 var MAX_APP = 80
 var MAX_SUMMARY = 300
@@ -95,14 +101,16 @@ function actionsFrom(value) {
 
 // A screenshot notification opens the file it saved; that file is the
 // thumbnail. Only a picture under the user's home counts.
+function validPicture(p, home) {
+  return typeof p === "string" && !!home && p.length <= MAX_ARG && p.indexOf(home + "/") === 0 && PICTURE.test(p)
+    && !/\/\.\.?(\/|$)/.test(p) && !/[\u0000-\u001F\u007F]/.test(p)
+}
+
 function pictureFrom(argvs, home) {
   for (var i = 0; i < argvs.length; i++) {
     var argv = argvs[i]
     if (!argv) continue
-    for (var j = 1; j < argv.length; j++) {
-      var p = argv[j]
-      if (home && p.indexOf(home + "/") === 0 && PICTURE.test(p) && p.indexOf("/../") < 0) return p
-    }
+    for (var j = 1; j < argv.length; j++) if (validPicture(argv[j], home)) return argv[j]
   }
   return ""
 }
@@ -135,6 +143,8 @@ function fromDaemon(row, home) {
     body: body,
     urgency: row.urgency === 2 ? 2 : row.urgency === 0 ? 0 : 1,
     ts: ts,
+    closedTs: closed,
+    // In memory only, for commandFor(); stored() leaves them out.
     argv: argv,
     actions: actions,
     picture: pictureFrom([argv].concat(actions.map(function(a) { return a.argv })), home),
@@ -166,9 +176,8 @@ function validEntry(e, home) {
   if (typeof e.key !== "string" || !KEY.test(e.key)) return null
   var ts = num(e.ts)
   if (ts <= 0) return null
-  var argv = e.argv ? argvFrom(e.argv) : null
-  var actions = actionsFrom(e.actions || [])
   var appIcon = str(e.appIcon, 256)
+  // Anything else an older version stored (command vectors included) is dropped.
   return {
     id: e.id, key: e.key,
     app: plain(e.app, MAX_APP), source: plain(e.source, MAX_APP),
@@ -176,8 +185,8 @@ function validEntry(e, home) {
     glyph: str(e.glyph, 8),
     summary: plain(e.summary, MAX_SUMMARY), body: plain(e.body, MAX_BODY),
     urgency: e.urgency === 2 ? 2 : e.urgency === 0 ? 0 : 1,
-    ts: ts, argv: argv, actions: actions,
-    picture: pictureFrom([argv].concat(actions.map(function(a) { return a.argv })), home),
+    ts: ts,
+    picture: validPicture(e.picture, home) ? e.picture : "",
     unread: e.unread === true
   }
 }
@@ -205,6 +214,18 @@ function parseStore(text, home) {
   return state
 }
 
+// Whether a stored file carries fields this version no longer keeps.
+function hasLegacyFields(text) {
+  var value
+  try { value = JSON.parse(String(text || "")) } catch (e) { return false }
+  if (!value || !Array.isArray(value.entries)) return false
+  return value.entries.some(function(e) {
+    if (!e || typeof e !== "object") return false
+    for (var k in e) if (STORED.indexOf(k) < 0) return true
+    return false
+  })
+}
+
 function serialiseStore(state) {
   return JSON.stringify({ version: 1, entries: state.entries, seen: state.seen }) + "\n"
 }
@@ -228,6 +249,55 @@ function prune(state, now, days) {
   return { entries: entries, seen: seen }
 }
 
+// The display fields of an entry, the only thing the archive keeps.
+function stored(entry) {
+  var out = {}
+  for (var i = 0; i < STORED.length; i++) out[STORED[i]] = entry[STORED[i]]
+  return out
+}
+
+// What a click on an archived entry may run: resolved by the daemon's own id
+// (key@ts) against the daemon's current history, and only while the daemon
+// would still keep that row. index -1 is the notification's own click, 0.. its
+// buttons. null when the daemon no longer knows it.
+function commandFor(daemonRows, id, index, now) {
+  var cutoff = now - DAEMON_RETENTION_HOURS * 3600
+  for (var i = 0; i < daemonRows.length; i++) {
+    var row = daemonRows[i]
+    if (row.id !== id) continue
+    if (!(row.closedTs > cutoff)) return null
+    if (index < 0) return row.argv || null
+    return row.actions[index] ? row.actions[index].argv : null
+  }
+  return null
+}
+
+// What each archived entry can still do, by id: its click and its button labels.
+function liveActions(daemonRows, now) {
+  var cutoff = now - DAEMON_RETENTION_HOURS * 3600, out = {}
+  for (var i = 0; i < daemonRows.length; i++) {
+    var row = daemonRows[i]
+    if (!(row.closedTs > cutoff)) continue
+    if (!row.argv && row.actions.length === 0) continue
+    out[row.id] = { click: !!row.argv, labels: row.actions.map(function(a) { return a.label }) }
+  }
+  return out
+}
+
+// Seconds until the oldest entry passes retention; -1 with nothing stored.
+function expiresIn(state, now, days) {
+  if (state.entries.length === 0) return -1
+  var oldest = state.entries[0].ts
+  for (var i = 1; i < state.entries.length; i++) oldest = Math.min(oldest, state.entries[i].ts)
+  return Math.max(0, oldest + retentionDays(days) * 86400 - now)
+}
+
+// Entries still within retention, for display between prunes.
+function visible(state, now, days) {
+  var cutoff = now - retentionDays(days) * 86400
+  return state.entries.filter(function(e) { return e.ts > cutoff })
+}
+
 // Fold daemon rows into the state. A row already seen (even if cleared since)
 // is skipped. A newer row under the same key is an update of that notification
 // (a download's progress, a chat's "3 new messages") and replaces the old one.
@@ -244,8 +314,7 @@ function merge(state, incoming, now, days, asRead) {
     if (seen[row.id]) continue
     seen[row.id] = now
     changed = true
-    var entry = {}
-    for (var k in row) entry[k] = row[k]
+    var entry = stored(row)
     if (asRead) entry.unread = false
     var at = -1
     for (var j = 0; j < entries.length; j++) if (entries[j].key === entry.key) { at = j; break }

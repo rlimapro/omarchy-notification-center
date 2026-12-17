@@ -1,8 +1,16 @@
 {
   "title": "Notificações",
-  "title.unread": { "one": "%1 notificação nova", "many": "%1 notificações novas", "other": "%1 notificações novas" },
+  "title.unread": {
+    "one": "%1 notificação nova",
+    "many": "%1 notificações novas",
+    "other": "%1 notificações novas"
+  },
   "tooltip.none": "Nenhuma notificação nova",
-  "tooltip.unread": { "one": "%1 notificação nova", "many": "%1 notificações novas", "other": "%1 notificações novas" },
+  "tooltip.unread": {
+    "one": "%1 notificação nova",
+    "many": "%1 notificações novas",
+    "other": "%1 notificações novas"
+  },
   "tooltip.dnd": "Não perturbe está ativado",
   "empty": "Nenhuma notificação",
   "action.clearAll": "Limpar tudo",
@@ -12,6 +20,15 @@
   "day.today": "Hoje",
   "day.yesterday": "Ontem",
   "time.now": "agora",
-  "time.minutes": { "one": "há %1 min", "many": "há %1 min", "other": "há %1 min" },
-  "time.hours": { "one": "há %1 h", "many": "há %1 h", "other": "há %1 h" }
+  "time.minutes": {
+    "one": "há %1 min",
+    "many": "há %1 min",
+    "other": "há %1 min"
+  },
+  "time.hours": {
+    "one": "há %1 h",
+    "many": "há %1 h",
+    "other": "há %1 h"
+  },
+  "tooltip.storeRefused": "Armazenamento recusado: %1 não é privado (veja o log do shell)"
 }

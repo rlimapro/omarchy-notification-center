@@ -1,0 +1,80 @@
+#!/bin/bash
+# The notification center's archive: a private directory with one file.
+#
+#   store check <dir>   make sure <dir> and <dir>/center.json are private
+#   store write <dir>   check, then replace center.json with stdin, atomically
+#
+# Private means: a real directory and a regular file (no symlinks, a single
+# hard link), both owned by the user, mode 700 and 600. A mode that is too
+# open is tightened; a wrong type, owner or link count is refused (exit 3),
+# and the widget then loads and writes nothing.
+
+set -uo pipefail
+umask 077
+
+mode=${1:-}
+dir=${2:-}
+file=$dir/center.json
+max_bytes=$((8 * 1024 * 1024))
+
+refuse() {
+  echo "notification-center: refusing $1: $2" >&2
+  exit 3
+}
+
+check() {
+  [[ $dir == /* && $dir != *"/../"* && $dir != */.. ]] || refuse "$dir" "not an absolute path"
+  if [[ ! -e $dir && ! -L $dir ]]; then
+    mkdir -p -m 700 -- "$dir" || exit 1
+  fi
+  [[ -d $dir && ! -L $dir ]] || refuse "$dir" "not a directory"
+  [[ -O $dir ]] || refuse "$dir" "not owned by $(id -un)"
+  chmod 700 -- "$dir" || exit 1
+
+  if [[ -L $file ]]; then
+    refuse "$file" "is a symlink"
+  elif [[ -e $file ]]; then
+    [[ -f $file ]] || refuse "$file" "not a regular file"
+    [[ -O $file ]] || refuse "$file" "not owned by $(id -un)"
+    [[ $(stat -c %h -- "$file") == 1 ]] || refuse "$file" "has other hard links"
+    chmod 600 -- "$file" || exit 1
+  else
+    : >"$file" || exit 1
+  fi
+
+  [[ $(stat -c %a -- "$dir") == 700 && $(stat -c %a -- "$file") == 600 ]] || refuse "$dir" "permissions did not stick"
+
+  # A write cut off by a shell restart can leave its temporary file behind.
+  find "$dir" -maxdepth 1 -type f -name '.center.*' -mmin +1 -delete 2>/dev/null
+}
+
+case $mode in
+check)
+  check
+  ;;
+write)
+  check
+  # Created inside the private directory with mode 600, then renamed over
+  # the store, so no reader ever sees a partial or non-private file.
+  tmp=$(mktemp -- "$dir/.center.XXXXXX") || exit 1
+  reader=
+  trap 'rm -f -- "$tmp"; [[ -n $reader ]] && kill "$reader" 2>/dev/null' EXIT
+  trap 'exit 1' TERM INT HUP PIPE
+  # In the background so a signal is handled at once rather than after the
+  # read finishes.
+  # The explicit <&0 matters: without job control bash gives a background
+  # command /dev/null for stdin.
+  head -c "$max_bytes" <&0 >"$tmp" &
+  reader=$!
+  wait "$reader" || exit 1
+  reader=
+  # An empty write would wipe the archive; the widget always sends JSON.
+  [[ -s $tmp ]] || { echo "notification-center: refusing an empty write" >&2; exit 1; }
+  chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$file" || exit 1
+  trap - EXIT
+  ;;
+*)
+  echo "usage: store check|write <dir>" >&2
+  exit 2
+  ;;
+esac
