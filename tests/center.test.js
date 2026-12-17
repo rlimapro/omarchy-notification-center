@@ -1,0 +1,102 @@
+// node tests/center.test.js — exercises Center.js without the shell.
+const fs = require("fs"), path = require("path"), assert = require("assert")
+const src = fs.readFileSync(path.join(__dirname, "..", "Center.js"), "utf8").replace(".pragma library", "")
+const C = new Function(src + "; return { parseDaemonHistory, parseStore, serialiseStore, merge, unreadCount, markAllRead, remove, clearAll, prune, plain, dayKey, ago, emptyState }")()
+
+const HOME = "/home/u"
+const now = 1797514500
+const row = (key, ts, extra) => Object.assign({ key, ts, closed_ts: ts + 8, closed_reason: "expired", app: "App", summary: "Hello " + key, body: "" }, extra || {})
+
+let tests = 0
+function test(name, fn) { fn(); tests++; console.log("ok -", name) }
+
+test("parses daemon rows and marks unread by reason", () => {
+  const rows = C.parseDaemonHistory(JSON.stringify([row("a", now - 10), row("b", now - 20, { closed_reason: "dismissed" }), { key: "bad key!", ts: 1, closed_ts: 1 }, "junk"]), HOME)
+  assert.strictEqual(rows.length, 2)
+  assert.strictEqual(rows[0].unread, true)
+  assert.strictEqual(rows[1].unread, false)
+})
+
+test("markup and entities become plain text", () => {
+  assert.strictEqual(C.plain('<img src="https://x.invalid/t">Tela 16&quot; <b>IPS</b> &amp; &#128293;', 100), 'Tela 16" IPS & 🔥')
+  const [e] = C.parseDaemonHistory(JSON.stringify([row("m", now, { summary: "<a href='x'>link</a>" })]), HOME)
+  assert.strictEqual(e.summary, "link")
+})
+
+test("screenshot argv gives a picture under home only", () => {
+  const shot = row("s", now, { execArgv: JSON.stringify(["xdg-open", HOME + "/Pictures/Screenshots/a.png"]),
+    execActions: JSON.stringify([{ label: "Open", argv: ["xdg-open", HOME + "/Pictures/Screenshots/a.png"] }, { label: "Edit", argv: ["omasnap", "--edit"] }]) })
+  const other = row("o", now, { execArgv: JSON.stringify(["xdg-open", "/etc/x.png"]) })
+  const [a, b] = C.parseDaemonHistory(JSON.stringify([shot, other]), HOME)
+  assert.strictEqual(a.picture, HOME + "/Pictures/Screenshots/a.png")
+  assert.strictEqual(a.actions.length, 2)
+  assert.strictEqual(b.picture, "")
+})
+
+test("bad argv is rejected", () => {
+  const [e] = C.parseDaemonHistory(JSON.stringify([row("x", now, { execArgv: JSON.stringify(["-rf", "/"]) })]), HOME)
+  assert.strictEqual(e.argv, null)
+  const [f] = C.parseDaemonHistory(JSON.stringify([row("y", now, { execArgv: "{not json" })]), HOME)
+  assert.strictEqual(f.argv, null)
+})
+
+test("merge adds once, first run is read, clear stays cleared", () => {
+  const incoming = C.parseDaemonHistory(JSON.stringify([row("a", now - 10), row("b", now - 20)]), HOME)
+  let r = C.merge(C.emptyState(), incoming, now, 7, true)
+  assert.strictEqual(r.state.entries.length, 2)
+  assert.strictEqual(C.unreadCount(r.state), 0)
+  const more = C.parseDaemonHistory(JSON.stringify([row("c", now - 5), row("a", now - 10), row("b", now - 20)]), HOME)
+  r = C.merge(r.state, more, now, 7, false)
+  assert.strictEqual(r.added, 1)
+  assert.strictEqual(C.unreadCount(r.state), 1)
+  assert.strictEqual(r.state.entries[0].key, "c")
+  const cleared = C.clearAll(r.state)
+  r = C.merge(cleared, more, now, 7, false)
+  assert.strictEqual(r.changed, false)
+  assert.strictEqual(r.state.entries.length, 0)
+})
+
+test("a newer row under the same key replaces the old one", () => {
+  let r = C.merge(C.emptyState(), C.parseDaemonHistory(JSON.stringify([row("k", now - 100)]), HOME), now, 7, false)
+  r = C.merge(r.state, C.parseDaemonHistory(JSON.stringify([row("k", now - 10, { summary: "updated" })]), HOME), now, 7, false)
+  assert.strictEqual(r.state.entries.length, 1)
+  assert.strictEqual(r.state.entries[0].summary, "updated")
+})
+
+test("retention drops old entries", () => {
+  const old = C.parseDaemonHistory(JSON.stringify([row("old", now - 10 * 86400), row("new", now - 60)]), HOME)
+  const r = C.merge(C.emptyState(), old, now, 7, false)
+  assert.deepStrictEqual(r.state.entries.map(e => e.key), ["new"])
+})
+
+test("store round-trips and rejects junk", () => {
+  let r = C.merge(C.emptyState(), C.parseDaemonHistory(JSON.stringify([row("a", now - 10)]), HOME), now, 7, false)
+  const back = C.parseStore(C.serialiseStore(r.state), HOME)
+  assert.deepStrictEqual(back.entries, r.state.entries)
+  assert.strictEqual(C.parseStore("", HOME), null)
+  assert.strictEqual(C.parseStore("[1,2]", HOME), null)
+  const read = C.markAllRead(back)
+  assert.strictEqual(C.unreadCount(read), 0)
+  assert.strictEqual(C.remove(read, read.entries[0].id).entries.length, 0)
+})
+
+test("day keys and relative time", () => {
+  assert.strictEqual(C.dayKey(now - 30, now), "today")
+  assert.deepStrictEqual(C.ago(now - 30, now), { unit: "now", n: 0 })
+  assert.deepStrictEqual(C.ago(now - 300, now), { unit: "minutes", n: 5 })
+  assert.strictEqual(C.ago(now - 2 * 86400, now), null)
+})
+
+test("omarchy-action reads as Omarchy", () => {
+  const [e] = C.parseDaemonHistory(JSON.stringify([row("z", now, { app: "omarchy-action", source: "omarchy-action" })]), HOME)
+  assert.strictEqual(e.source, "Omarchy")
+})
+
+test("real daemon history parses", () => {
+  const p = process.env.HOME + "/.local/state/omarchy/notifications/history.json"
+  if (!fs.existsSync(p)) return
+  const rows = C.parseDaemonHistory(fs.readFileSync(p, "utf8"), process.env.HOME)
+  console.log("   ", rows.length, "rows;", rows.filter(r => r.picture).length, "with pictures")
+})
+
+console.log(tests + " tests passed")

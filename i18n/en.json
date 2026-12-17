@@ -1,0 +1,17 @@
+{
+  "title": "Notifications",
+  "title.unread": { "one": "%1 new notification", "other": "%1 new notifications" },
+  "tooltip.none": "No new notifications",
+  "tooltip.unread": { "one": "%1 new notification", "other": "%1 new notifications" },
+  "tooltip.dnd": "Do Not Disturb is on",
+  "empty": "No notifications",
+  "action.clearAll": "Clear all",
+  "action.markRead": "Mark all as read",
+  "action.dndOn": "Turn on Do Not Disturb",
+  "action.dndOff": "Turn off Do Not Disturb",
+  "day.today": "Today",
+  "day.yesterday": "Yesterday",
+  "time.now": "now",
+  "time.minutes": { "one": "%1 min ago", "other": "%1 min ago" },
+  "time.hours": { "one": "%1 h ago", "other": "%1 h ago" }
+}

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.rlimapro.notification-center",
+  "name": "Notification Center",
+  "version": "1.0.0",
+  "author": "rlimapro",
+  "description": "A notification center for the bar: every notification that left the screen (apps, system, screenshots, what Do Not Disturb held back), kept for days, with unread marks, actions, and clear all.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Notification Center",
+    "description": "Bell that lights up when notifications you missed went to the center; click for the list",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "retentionDays": 7,
+      "showCount": true,
+      "showPictures": true
+    },
+    "schema": [
+      { "key": "retentionDays", "type": "integer", "label": "Keep notifications for (days)", "min": 1, "max": 90, "step": 1, "defaultValue": 7 },
+      { "key": "showCount", "type": "boolean", "label": "Show the unread count beside the bell", "defaultValue": true },
+      { "key": "showPictures", "type": "boolean", "label": "Show screenshot thumbnails", "defaultValue": true }
+    ]
+  },
+  "license": "MIT"
+}

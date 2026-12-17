@@ -1,0 +1,350 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Center.js" as Center
+
+// A notification center for the bar.
+//
+// Omarchy's notification daemon (part of omarchy-shell) already writes every
+// notification that leaves the screen to ~/.local/state/omarchy/notifications/
+// history.json: apps, the system, screenshots, recordings, and what Do Not
+// Disturb or a fullscreen window kept off the screen. It keeps a day of them.
+// This widget watches that file, copies what is new into its own store (kept
+// longer, with a read/unread mark per entry) and lists it in a popup.
+//
+// Left click opens the list (closing it marks everything read), right click
+// marks everything read, middle click toggles Do Not Disturb.
+BarWidget {
+  id: root
+  moduleName: "io.github.rlimapro.notification-center"
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  readonly property int retentionDays: Center.retentionDays(setting("retentionDays", Center.DEFAULT_RETENTION_DAYS))
+  readonly property bool showCount: setting("showCount", true) !== false
+  readonly property bool showPictures: setting("showPictures", true) !== false
+
+  // ------------------------------------------------------------ files
+  readonly property string home: Quickshell.env("HOME") || ""
+  readonly property string daemonDir: home + "/.local/state/omarchy/notifications"
+  readonly property string stateDir: home + "/.local/state/omarchy-notification-center"
+  readonly property string storePath: stateDir + "/center.json"
+  property bool storeReady: false
+
+  // One store, shared by the widget on every monitor: each instance reads it
+  // back whenever any of them writes, so read marks and clears agree.
+  property var center: Center.emptyState()
+  readonly property int unread: Center.unreadCount(center)
+  readonly property int total: center.entries.length
+
+  Process {
+    id: prepare
+    // The store must exist before it can be watched; an empty one reads as
+    // "first run".
+    command: ["bash", "-c", "umask 077 && mkdir -p -- \"$1\" && : >>\"$1/center.json\"",
+              "notification-center-state", root.stateDir]
+    onExited: function(code) {
+      root.storeReady = code === 0
+      if (root.storeReady) Qt.callLater(root.reload)
+    }
+  }
+  Component.onCompleted: if (home) prepare.running = true
+
+  WatchedFile {
+    id: storeFile
+    path: root.storeReady ? root.storePath : ""
+    onTextChanged: root.reload()
+  }
+
+  FileView {
+    id: storeWriter
+    path: root.storeReady ? root.storePath : ""
+    atomicWrites: true
+    printErrors: false
+    preload: false
+    blockWrites: true
+  }
+
+  WatchedFile {
+    id: daemonHistory
+    path: root.storeReady ? root.daemonDir + "/history.json" : ""
+    onTextChanged: root.ingest()
+  }
+
+  WatchedFile {
+    id: quietFile
+    path: root.home ? root.daemonDir + "/quiet.json" : ""
+  }
+  readonly property bool doNotDisturb: {
+    try { return JSON.parse(quietFile.text || "{}").dnd === true } catch (e) { return false }
+  }
+
+  property bool loaded: false
+  property bool firstRun: false
+
+  function reload() {
+    if (!storeReady) return
+    var parsed = Center.parseStore(storeFile.text, home)
+    firstRun = parsed === null
+    center = parsed || Center.emptyState()
+    loaded = true
+    ingest()
+  }
+
+  function ingest() {
+    if (!loaded) return
+    var incoming = Center.parseDaemonHistory(daemonHistory.text, home)
+    var result = Center.merge(center, incoming, Date.now() / 1000, retentionDays, firstRun)
+    if (result.changed || firstRun) save(result.state)
+    firstRun = false
+  }
+
+  function save(next) {
+    center = next
+    if (storeReady) storeWriter.setText(Center.serialiseStore(next))
+  }
+
+  onRetentionDaysChanged: if (loaded) save(Center.prune(center, Date.now() / 1000, retentionDays))
+
+  function markAllRead() {
+    var next = Center.markAllRead(center)
+    if (next !== center) save(next)
+  }
+  function clearAll() { save(Center.clearAll(center)) }
+  function removeEntry(id) { save(Center.remove(center, id)) }
+
+  function runArgv(argv) {
+    if (argv && argv.length) Util.execArgv(argv)
+  }
+
+  // ------------------------------------------------------------ popup
+  property bool popupOpen: false
+  readonly property bool opened: popupOpen
+  function open() { nowTick = Date.now() / 1000; popupOpen = true }
+  function close() {
+    if (!popupOpen) return
+    popupOpen = false
+    markAllRead()
+  }
+  function toggle() { if (popupOpen) close(); else open() }
+
+  // Relative times move on only while somebody is looking.
+  property double nowTick: Date.now() / 1000
+  Timer {
+    interval: 30000
+    repeat: true
+    running: root.popupOpen
+    onTriggered: root.nowTick = Date.now() / 1000
+  }
+
+  readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
+
+  function timeText(ts) {
+    var a = Center.ago(ts, nowTick)
+    var date = new Date(ts * 1000)
+    if (!a) return date.toLocaleTimeString(formatLocale, Locale.ShortFormat)
+    if (a.unit === "now") return strings.t("time.now")
+    return strings.tn("time." + a.unit, a.n).arg(Commons.I18n.formatNumber(a.n))
+  }
+
+  function dayTitle(day, ts) {
+    if (day === "today") return strings.t("day.today")
+    if (day === "yesterday") return strings.t("day.yesterday")
+    return new Date(ts * 1000).toLocaleDateString(formatLocale, "dddd, d MMMM")
+  }
+
+  // The rows the popup draws, newest first, with a header over each new day.
+  readonly property var rows: {
+    var _ = strings.language
+    var out = [], last = ""
+    for (var i = 0; i < center.entries.length; i++) {
+      var e = center.entries[i]
+      var day = Center.dayKey(e.ts, nowTick)
+      out.push({ entry: e, header: day !== last ? dayTitle(day, e.ts) : "" })
+      last = day
+    }
+    return out
+  }
+
+  // ------------------------------------------------------------ bar icon
+  readonly property string glyph: doNotDisturb ? "󰪑" : unread > 0 ? "󱅫" : "󰂜"
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.showCount && root.unread > 0
+      ? root.glyph + " " + Commons.I18n.formatNumber(Math.min(root.unread, 99)) + (root.unread > 99 ? "+" : "")
+      : root.glyph
+    active: root.unread > 0
+    tooltipText: (root.unread > 0
+      ? strings.tn("tooltip.unread", root.unread).arg(Commons.I18n.formatNumber(root.unread))
+      : strings.t("tooltip.none"))
+      + (root.doNotDisturb ? "\n" + strings.t("tooltip.dnd") : "")
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton) root.markAllRead()
+      else if (mouseButton === Qt.MiddleButton) root.bar.run("omarchy-toggle-notification-silencing")
+      else root.toggle()
+    }
+  }
+
+  PopupCard {
+    id: popup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    contentWidth: popup.fittedContentWidth(Style.space(380))
+    contentHeight: popup.fittedContentHeight(column.implicitHeight)
+
+    Column {
+      id: column
+      width: parent.width
+      spacing: Style.space(8)
+
+      // Title, count, and the two things one does to the whole list.
+      Item {
+        width: parent.width
+        height: Math.max(title.implicitHeight, headerButtons.implicitHeight)
+
+        Text {
+          id: title
+          anchors.left: parent.left
+          anchors.right: headerButtons.left
+          anchors.rightMargin: Style.space(8)
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          text: root.unread > 0
+            ? strings.tn("title.unread", root.unread).arg(Commons.I18n.formatNumber(root.unread))
+            : strings.t("title")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+
+        Row {
+          id: headerButtons
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(4)
+
+          Button {
+            iconText: root.doNotDisturb ? "󰂛" : "󰂚"
+            active: root.doNotDisturb
+            foreground: Commons.Color.popups.text
+            tooltipText: root.doNotDisturb ? strings.t("action.dndOff") : strings.t("action.dndOn")
+            onClicked: root.bar.run("omarchy-toggle-notification-silencing")
+          }
+
+          Button {
+            iconText: "󰄭"
+            visible: root.unread > 0
+            foreground: Commons.Color.popups.text
+            tooltipText: strings.t("action.markRead")
+            onClicked: root.markAllRead()
+          }
+
+          Button {
+            iconText: "󰗩"
+            text: strings.t("action.clearAll")
+            visible: root.total > 0
+            foreground: Commons.Color.popups.text
+            bordered: true
+            onClicked: root.clearAll()
+          }
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.total === 0
+        topPadding: Style.space(18)
+        bottomPadding: Style.space(18)
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        text: "󰂜\n" + strings.t("empty")
+        color: Commons.Color.popups.text
+        opacity: 0.6
+        lineHeight: 1.4
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+      }
+
+      Flickable {
+        id: flick
+        width: parent.width
+        visible: root.total > 0
+        height: Math.min(list.implicitHeight, Style.space(520))
+        contentWidth: width
+        contentHeight: list.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+
+        WheelScroll { flickable: flick; stepHeight: Style.space(40) }
+
+        Column {
+          id: list
+          width: flick.width
+          spacing: Style.space(2)
+
+          Repeater {
+            // Built only while open: the popup exists on every monitor.
+            model: popup.visible ? root.rows : []
+
+            Column {
+              id: item
+              required property var modelData
+              width: list.width
+              spacing: Style.space(2)
+
+              Text {
+                visible: item.modelData.header !== ""
+                width: parent.width
+                topPadding: Style.space(6)
+                bottomPadding: Style.space(2)
+                leftPadding: Style.space(4)
+                textFormat: Text.PlainText
+                text: item.modelData.header
+                color: Commons.Color.popups.text
+                opacity: 0.55
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.capitalization: Font.AllUppercase
+              }
+
+              NotificationRow {
+                width: parent.width
+                entry: item.modelData.entry
+                timeText: root.timeText(item.modelData.entry.ts)
+                showPicture: root.showPictures
+                onActivated: { root.runArgv(entry.argv); root.close() }
+                onActionPressed: function(index) { root.runArgv(entry.actions[index].argv); root.close() }
+                onRemoved: root.removeEntry(entry.id)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  ShellIpc {
+    target: "io.github.rlimapro.notification-center"
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function markRead(): void { root.markAllRead() }
+    function clear(): void { root.clearAll() }
+    function unread(): string { return String(root.unread) }
+  }
+}
