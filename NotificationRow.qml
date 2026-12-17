@@ -15,6 +15,9 @@ Item {
   property bool showPicture: true
   property color foreground: Commons.Color.popups.text
   property string fontFamily: Style.font.family
+  // The shell's app library, for icons Qt's themed lookup misses (user icon
+  // sets, icons under ~/.local/share/icons). May be null.
+  property var appLibrary: null
 
   signal activated()
   signal actionPressed(int index)
@@ -25,7 +28,8 @@ Item {
   readonly property string iconSource: {
     if (!entry.appIcon) return ""
     var path = Quickshell.iconPath(entry.appIcon, true)
-    return path ? String(path) : ""
+    if (path) return String(path)
+    return appLibrary ? String(appLibrary.iconSource(entry.appIcon) || "") : ""
   }
 
   implicitHeight: content.implicitHeight + Style.space(8) * 2

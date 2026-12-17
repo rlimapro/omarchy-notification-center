@@ -160,11 +160,12 @@ BarWidget {
 
   // The rows the popup draws, newest first, with a header over each new day.
   readonly property var rows: {
-    var _ = strings.language
-    var out = [], last = ""
-    for (var i = 0; i < center.entries.length; i++) {
-      var e = center.entries[i]
-      var day = Center.dayKey(e.ts, nowTick)
+    const _ = strings.language
+    const out = []
+    let last = ""
+    for (let i = 0; i < center.entries.length; i++) {
+      const e = center.entries[i]
+      const day = Center.dayKey(e.ts, nowTick)
       out.push({ entry: e, header: day !== last ? dayTitle(day, e.ts) : "" })
       last = day
     }
@@ -178,7 +179,8 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.showCount && root.unread > 0
+    // A vertical bar has room for the bell alone; the badge glyph still shows.
+    text: root.showCount && root.unread > 0 && !root.vertical
       ? root.glyph + " " + Commons.I18n.formatNumber(Math.min(root.unread, 99)) + (root.unread > 99 ? "+" : "")
       : root.glyph
     active: root.unread > 0
@@ -326,6 +328,7 @@ BarWidget {
                 entry: item.modelData.entry
                 timeText: root.timeText(item.modelData.entry.ts)
                 showPicture: root.showPictures
+                appLibrary: root.bar && root.bar.shell ? root.bar.shell.appLibrary : null
                 onActivated: { root.runArgv(entry.argv); root.close() }
                 onActionPressed: function(index) { root.runArgv(entry.actions[index].argv); root.close() }
                 onRemoved: root.removeEntry(entry.id)

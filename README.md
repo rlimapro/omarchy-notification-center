@@ -2,6 +2,8 @@
 
 A bell for the Omarchy bar that keeps every notification you missed.
 
+![Notification Center](preview.png)
+
 Omarchy's notification daemon shows toasts and remembers the last day of them, but
 there is no place to look back at what arrived. This plugin adds one:
 
@@ -54,11 +56,24 @@ held back by Do Not Disturb, or after its few seconds on screen otherwise.
 
 ## Install
 
+Add the plugin from the [Omarchy plugin marketplace](https://plugins.omarchy.org), or with:
+
 ```bash
-git clone https://github.com/rlimapro/omarchy-notification-center.git \
-  ~/.config/omarchy/plugins/io.github.rlimapro.notification-center
+omarchy plugin add https://github.com/rlimapro/omarchy-notification-center.git
 omarchy bar put io.github.rlimapro.notification-center --section right
 ```
+
+There is no setup step and nothing else to install: it uses only what Omarchy ships.
+
+## Remove
+
+```bash
+omarchy plugin remove io.github.rlimapro.notification-center
+rm -rf ~/.local/state/omarchy-notification-center   # the stored notifications
+```
+
+The daemon's own history in `~/.local/state/omarchy/notifications/` is Omarchy's and is
+left untouched.
 
 ## Tests
 
