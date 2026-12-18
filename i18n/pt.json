@@ -1,10 +1,14 @@
 {
   "title": "Notificações",
-  "title.unread": {
-    "one": "%1 notificação nova",
-    "many": "%1 notificações novas",
-    "other": "%1 notificações novas"
+  "status.unread": {
+    "one": "%1 nova",
+    "many": "%1 novas",
+    "other": "%1 novas"
   },
+  "status.allRead": "Tudo em dia",
+  "status.dnd": "Não perturbe",
+  "filter.all": "Todas",
+  "filter.unread": "Não lidas",
   "tooltip.none": "Nenhuma notificação nova",
   "tooltip.unread": {
     "one": "%1 notificação nova",
@@ -13,6 +17,7 @@
   },
   "tooltip.dnd": "Não perturbe está ativado",
   "empty": "Nenhuma notificação",
+  "empty.unread": "Nenhuma notificação não lida",
   "action.clearAll": "Limpar tudo",
   "action.markRead": "Marcar todas como lidas",
   "action.dndOn": "Ativar Não perturbe",

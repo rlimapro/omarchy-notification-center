@@ -202,9 +202,25 @@ BarWidget {
   function close() {
     if (!popupOpen) return
     popupOpen = false
-    markAllRead()
+    // Marked once the card has faded out: marking now would empty the unread
+    // view, and shrink the card, while it is still on screen.
+    if (!popup.visible) markAllRead()
   }
   function toggle() { if (popupOpen) close(); else open() }
+
+  // "all" or "unread": what the list shows. Kept until the shell restarts.
+  property string filter: "all"
+  readonly property bool unreadOnly: filter === "unread"
+  onFilterChanged: flick.contentY = 0
+
+  function toggleDoNotDisturb() { root.bar.run("omarchy-toggle-notification-silencing") }
+
+  // The line under the title, as the built-in panels have.
+  readonly property string statusText: {
+    var count = unread > 0 ? strings.tn("status.unread", unread).arg(Commons.I18n.formatNumber(unread)) : ""
+    if (doNotDisturb) return strings.t("status.dnd") + (count ? " · " + count : "")
+    return count || (total > 0 ? strings.t("status.allRead") : strings.t("empty"))
+  }
 
   // Relative times move on only while somebody is looking.
   property double nowTick: Date.now() / 1000
@@ -236,7 +252,7 @@ BarWidget {
     const _ = strings.language
     const out = []
     let last = ""
-    const shown = Center.visible(center, nowTick, retentionDays)
+    const shown = Center.visible(center, nowTick, retentionDays, unreadOnly)
     for (let i = 0; i < shown.length; i++) {
       const e = shown[i]
       const day = Center.dayKey(e.ts, nowTick)
@@ -264,7 +280,7 @@ BarWidget {
       + (root.doNotDisturb ? "\n" + strings.t("tooltip.dnd") : "")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.markAllRead()
-      else if (mouseButton === Qt.MiddleButton) root.bar.run("omarchy-toggle-notification-silencing")
+      else if (mouseButton === Qt.MiddleButton) root.toggleDoNotDisturb()
       else root.toggle()
     }
   }
@@ -277,47 +293,75 @@ BarWidget {
     open: root.popupOpen
     contentWidth: popup.fittedContentWidth(Style.space(380))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
+    onVisibleChanged: if (!visible && !root.popupOpen) root.markAllRead()
 
     Column {
       id: column
       width: parent.width
-      spacing: Style.space(8)
+      spacing: Style.space(14)
 
-      // Title, count, and the two things one does to the whole list.
+      // The header every built-in panel has: icon, title, status, and a
+      // switch. On means notifications come through, off is Do Not Disturb.
+      PanelHero {
+        width: parent.width
+        title: strings.t("title")
+        meta: root.statusText
+        foreground: Commons.Color.popups.text
+        iconOpacity: root.doNotDisturb ? 0.5 : 1
+
+        iconComponent: Component {
+          Text {
+            textFormat: Text.PlainText
+            text: root.glyph
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.display
+          }
+        }
+
+        trailingControl: Component {
+          ToggleSwitch {
+            id: dndSwitch
+            checked: !root.doNotDisturb
+            foreground: Commons.Color.popups.text
+            onToggled: root.toggleDoNotDisturb()
+
+            PanelToolTip {
+              visible: dndSwitch.containsMouse
+              text: root.doNotDisturb ? strings.t("action.dndOff") : strings.t("action.dndOn")
+            }
+          }
+        }
+      }
+
+      PanelSeparator { foreground: Commons.Color.popups.text }
+
+      // Which notifications to list, and the two things one does to them all.
       Item {
         width: parent.width
-        height: Math.max(title.implicitHeight, headerButtons.implicitHeight)
+        height: Math.max(filters.implicitHeight, listButtons.implicitHeight)
+        visible: root.total > 0
 
-        Text {
-          id: title
+        ButtonGroup {
+          id: filters
           anchors.left: parent.left
-          anchors.right: headerButtons.left
-          anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          elide: Text.ElideRight
-          text: root.unread > 0
-            ? strings.tn("title.unread", root.unread).arg(Commons.I18n.formatNumber(root.unread))
-            : strings.t("title")
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
+          focusable: false
+          foreground: Commons.Color.popups.text
+          fontSize: Style.font.bodySmall
+          value: root.filter
+          options: [
+            { value: "all", label: strings.t("filter.all") },
+            { value: "unread", label: strings.t("filter.unread") }
+          ]
+          onChanged: function(value) { root.filter = value }
         }
 
         Row {
-          id: headerButtons
+          id: listButtons
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(4)
-
-          Button {
-            iconText: root.doNotDisturb ? "󰂛" : "󰂚"
-            active: root.doNotDisturb
-            foreground: Commons.Color.popups.text
-            tooltipText: root.doNotDisturb ? strings.t("action.dndOff") : strings.t("action.dndOn")
-            onClicked: root.bar.run("omarchy-toggle-notification-silencing")
-          }
 
           Button {
             iconText: "󰄭"
@@ -329,10 +373,8 @@ BarWidget {
 
           Button {
             iconText: "󰗩"
-            text: strings.t("action.clearAll")
-            visible: root.total > 0
             foreground: Commons.Color.popups.text
-            bordered: true
+            tooltipText: strings.t("action.clearAll")
             onClicked: root.clearAll()
           }
         }
@@ -340,12 +382,12 @@ BarWidget {
 
       Text {
         width: parent.width
-        visible: root.total === 0
+        visible: root.rows.length === 0
         topPadding: Style.space(18)
         bottomPadding: Style.space(18)
         horizontalAlignment: Text.AlignHCenter
         textFormat: Text.PlainText
-        text: "󰂜\n" + strings.t("empty")
+        text: "󰂜\n" + (root.unreadOnly && root.total > 0 ? strings.t("empty.unread") : strings.t("empty"))
         color: Commons.Color.popups.text
         opacity: 0.6
         lineHeight: 1.4
@@ -356,7 +398,7 @@ BarWidget {
       Flickable {
         id: flick
         width: parent.width
-        visible: root.total > 0
+        visible: root.rows.length > 0
         height: Math.min(list.implicitHeight, Style.space(520))
         contentWidth: width
         contentHeight: list.implicitHeight
@@ -381,19 +423,14 @@ BarWidget {
               width: list.width
               spacing: Style.space(2)
 
-              Text {
+              PanelSectionHeader {
                 visible: item.modelData.header !== ""
                 width: parent.width
                 topPadding: Style.space(6)
-                bottomPadding: Style.space(2)
-                leftPadding: Style.space(4)
-                textFormat: Text.PlainText
+                bottomPadding: Style.space(4)
+                elide: Text.ElideRight
                 text: item.modelData.header
-                color: Commons.Color.popups.text
-                opacity: 0.55
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                font.bold: true
+                foreground: Commons.Color.popups.text
                 font.capitalization: Font.AllUppercase
               }
 

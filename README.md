@@ -16,7 +16,10 @@ there is no place to look back at what arrived. This plugin adds one:
 - **Popup list** grouped by day, newest first: click a row to do what the toast would
   have done (open the screenshot, join the Meet…) or use its buttons, for a day, while
   Omarchy still knows the notification; × forgets it.
-- **Clear all**, **mark all as read**, and a **Do Not Disturb** toggle in the header.
+- **The built-in panels' header**: icon, title, a status line, and a switch that turns
+  notifications off (Do Not Disturb) and on.
+- **Filter**: all notifications or just the unread ones, beside **mark all as read** and
+  **clear all**.
 - Screenshot thumbnails right in the list.
 - Kept for 7 days by default (1–90, in the widget's settings), up to 300 entries.
 

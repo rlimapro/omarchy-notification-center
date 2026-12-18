@@ -292,10 +292,11 @@ function expiresIn(state, now, days) {
   return Math.max(0, oldest + retentionDays(days) * 86400 - now)
 }
 
-// Entries still within retention, for display between prunes.
-function visible(state, now, days) {
+// Entries still within retention, for display between prunes; with unreadOnly,
+// just those not read yet.
+function visible(state, now, days, unreadOnly) {
   var cutoff = now - retentionDays(days) * 86400
-  return state.entries.filter(function(e) { return e.ts > cutoff })
+  return state.entries.filter(function(e) { return e.ts > cutoff && (!unreadOnly || e.unread) })
 }
 
 // Fold daemon rows into the state. A row already seen (even if cleared since)

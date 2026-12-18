@@ -146,6 +146,15 @@ test("retention has its own schedule and display filter", () => {
   assert.deepStrictEqual(C.prune(st, later, 7).entries.map(e => e.key), ["b"])
 })
 
+test("the unread filter lists only unread entries within retention", () => {
+  const rows = [row("a", now - 10), row("b", now - 20, { closed_reason: "dismissed" }), row("c", now - 6 * 86400)]
+  const st = C.merge(C.emptyState(), C.parseDaemonHistory(JSON.stringify(rows), HOME), now, 7, false).state
+  assert.deepStrictEqual(C.visible(st, now, 7).map(e => e.key), ["a", "b", "c"])
+  assert.deepStrictEqual(C.visible(st, now, 7, true).map(e => e.key), ["a", "c"])
+  assert.deepStrictEqual(C.visible(st, now + 2 * 86400, 7, true).map(e => e.key), ["a"])
+  assert.deepStrictEqual(C.visible(C.markAllRead(st), now, 7, true), [])
+})
+
 test("real daemon history parses", () => {
   const p = process.env.HOME + "/.local/state/omarchy/notifications/history.json"
   if (!fs.existsSync(p)) return

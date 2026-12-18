@@ -1,9 +1,13 @@
 {
   "title": "Notifications",
-  "title.unread": {
-    "one": "%1 new notification",
-    "other": "%1 new notifications"
+  "status.unread": {
+    "one": "%1 new",
+    "other": "%1 new"
   },
+  "status.allRead": "All caught up",
+  "status.dnd": "Do Not Disturb",
+  "filter.all": "All",
+  "filter.unread": "Unread",
   "tooltip.none": "No new notifications",
   "tooltip.unread": {
     "one": "%1 new notification",
@@ -11,6 +15,7 @@
   },
   "tooltip.dnd": "Do Not Disturb is on",
   "empty": "No notifications",
+  "empty.unread": "No unread notifications",
   "action.clearAll": "Clear all",
   "action.markRead": "Mark all as read",
   "action.dndOn": "Turn on Do Not Disturb",
