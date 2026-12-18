@@ -322,6 +322,18 @@ BarWidget {
     focusTarget: popup.loadedContent
     contentWidth: popup.fittedContentWidth(Style.space(380))
     contentHeight: popup.fittedContentHeight(popup.loadedContentHeight)
+
+    // The panel's window covers the screen, and passes clicks over the bar on to
+    // the icon under them. The bar tells a third-party plugin only of its own
+    // icons, though, so a click on any other would just close this panel. The
+    // bar's strip is left out instead, and the bar takes its own clicks.
+    mask: Region {
+      readonly property bool upright: popup.barPos === "left" || popup.barPos === "right"
+      x: popup.barPos === "left" ? popup.barThickness : 0
+      y: popup.barPos === "top" ? popup.barThickness : 0
+      width: popup.screenW - (upright ? popup.barThickness : 0)
+      height: popup.screenH - (upright ? 0 : popup.barThickness)
+    }
     onVisibleChanged: if (!visible && !root.popupOpen) root.markAllRead()
 
     // Built the first time the panel opens, and kept after that.
