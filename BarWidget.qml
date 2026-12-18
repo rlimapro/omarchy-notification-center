@@ -198,7 +198,17 @@ BarWidget {
   // ------------------------------------------------------------ popup
   property bool popupOpen: false
   readonly property bool opened: popupOpen
-  function open() { nowTick = Date.now() / 1000; pruneNow(); popupOpen = true }
+  function open() {
+    nowTick = Date.now() / 1000
+    pruneNow()
+    // The first time its window maps, the list settles by a pixel, and the
+    // panel then reports its own card before reading the last one's: it would
+    // morph from itself. So the last card is read here and put back.
+    var last = bar ? bar.popoutCardFor(root) : null
+    popupOpen = true
+    if (last && popup.popoutSwitching && popup.screen && popup.screen.name === last.screen)
+      popup.morphFrom = Qt.rect(last.x, last.y, last.width, last.height)
+  }
   function close() {
     if (!popupOpen) return
     popupOpen = false
@@ -208,10 +218,20 @@ BarWidget {
   }
   function toggle() { if (popupOpen) close(); else open() }
 
+  // The bar calls this instead of close() when another panel takes over, and
+  // KeyboardPanel reads the flag back off its owner: the card then hands over
+  // to the next one rather than just closing.
+  property bool popoutSwitchClosing: false
+  function closeForPopoutSwitch() {
+    popoutSwitchClosing = true
+    close()
+    Qt.callLater(function() { popoutSwitchClosing = false })
+  }
+
   // "all" or "unread": what the list shows. Kept until the shell restarts.
   property string filter: "all"
   readonly property bool unreadOnly: filter === "unread"
-  onFilterChanged: flick.contentY = 0
+  onFilterChanged: if (popup.loadedContent) popup.loadedContent.scrollToTop()
 
   function toggleDoNotDisturb() { root.bar.run("omarchy-toggle-notification-silencing") }
 
@@ -247,15 +267,21 @@ BarWidget {
     return new Date(ts * 1000).toLocaleDateString(formatLocale, "dddd, d MMMM")
   }
 
+  // Midnight of the current day. It moves once a day where nowTick moves with
+  // every open, so the rows below are kept, not rebuilt, when the list opens.
+  readonly property double today: new Date(nowTick * 1000).setHours(0, 0, 0, 0) / 1000
+
   // The rows the popup draws, newest first, with a header over each new day.
+  // Retention is applied as they are built; opening prunes first, which
+  // rebuilds them if anything expired since.
   readonly property var rows: {
     const _ = strings.language
     const out = []
     let last = ""
-    const shown = Center.visible(center, nowTick, retentionDays, unreadOnly)
+    const shown = Center.visible(center, Date.now() / 1000, retentionDays, unreadOnly)
     for (let i = 0; i < shown.length; i++) {
       const e = shown[i]
-      const day = Center.dayKey(e.ts, nowTick)
+      const day = Center.dayKey(e.ts, today)
       out.push({ entry: e, header: day !== last ? dayTitle(day, e.ts) : "" })
       last = day
     }
@@ -285,166 +311,183 @@ BarWidget {
     }
   }
 
-  PopupCard {
+  // The panel the built-in widgets use: switching to or from a neighbour in the
+  // same section of the bar morphs one card into the other.
+  KeyboardPanel {
     id: popup
-    anchorItem: root
+    anchorItem: button
     bar: root.bar
     owner: root
     open: root.popupOpen
+    focusTarget: popup.loadedContent
     contentWidth: popup.fittedContentWidth(Style.space(380))
-    contentHeight: popup.fittedContentHeight(column.implicitHeight)
+    contentHeight: popup.fittedContentHeight(popup.loadedContentHeight)
     onVisibleChanged: if (!visible && !root.popupOpen) root.markAllRead()
 
-    Column {
-      id: column
-      width: parent.width
-      spacing: Style.space(14)
+    // Built the first time the panel opens, and kept after that.
+    content: PanelKeyCatcher {
+      id: keys
+      implicitHeight: column.implicitHeight
+      anchors.fill: parent
 
-      // The header every built-in panel has: icon, title, status, and a
-      // switch. On means notifications come through, off is Do Not Disturb.
-      PanelHero {
+      function scrollToTop() { flick.contentY = 0 }
+      onMoveRequested: function(dx, dy) {
+        var end = Math.max(0, flick.contentHeight - flick.height)
+        flick.contentY = Math.max(0, Math.min(end, flick.contentY + dy * Style.space(60)))
+      }
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { if (root.bar) root.bar.switchPanelFrom(root, direction) }
+
+      Column {
+        id: column
         width: parent.width
-        title: strings.t("title")
-        meta: root.statusText
-        foreground: Commons.Color.popups.text
-        iconOpacity: root.doNotDisturb ? 0.5 : 1
+        spacing: Style.space(14)
 
-        iconComponent: Component {
-          Text {
-            textFormat: Text.PlainText
-            text: root.glyph
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.display
+        // The header every built-in panel has: icon, title, status, and a
+        // switch. On means notifications come through, off is Do Not Disturb.
+        PanelHero {
+          width: parent.width
+          title: strings.t("title")
+          meta: root.statusText
+          foreground: Commons.Color.popups.text
+          iconOpacity: root.doNotDisturb ? 0.5 : 1
+
+          iconComponent: Component {
+            Text {
+              textFormat: Text.PlainText
+              text: root.glyph
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.display
+            }
           }
-        }
 
-        trailingControl: Component {
-          ToggleSwitch {
-            id: dndSwitch
-            checked: !root.doNotDisturb
-            foreground: Commons.Color.popups.text
-            onToggled: root.toggleDoNotDisturb()
+          trailingControl: Component {
+            ToggleSwitch {
+              id: dndSwitch
+              checked: !root.doNotDisturb
+              foreground: Commons.Color.popups.text
+              onToggled: root.toggleDoNotDisturb()
 
-            PanelToolTip {
-              visible: dndSwitch.containsMouse
-              text: root.doNotDisturb ? strings.t("action.dndOff") : strings.t("action.dndOn")
+              PanelToolTip {
+                visible: dndSwitch.containsMouse
+                text: root.doNotDisturb ? strings.t("action.dndOff") : strings.t("action.dndOn")
+              }
             }
           }
         }
-      }
 
-      PanelSeparator { foreground: Commons.Color.popups.text }
+        PanelSeparator { foreground: Commons.Color.popups.text }
 
-      // Which notifications to list, and the two things one does to them all.
-      Item {
-        width: parent.width
-        height: Math.max(filters.implicitHeight, listButtons.implicitHeight)
-        visible: root.total > 0
+        // Which notifications to list, and the two things one does to them all.
+        Item {
+          width: parent.width
+          height: Math.max(filters.implicitHeight, listButtons.implicitHeight)
+          visible: root.total > 0
 
-        ButtonGroup {
-          id: filters
-          anchors.left: parent.left
-          anchors.verticalCenter: parent.verticalCenter
-          focusable: false
-          foreground: Commons.Color.popups.text
-          fontSize: Style.font.bodySmall
-          value: root.filter
-          options: [
-            { value: "all", label: strings.t("filter.all") },
-            { value: "unread", label: strings.t("filter.unread") }
-          ]
-          onChanged: function(value) { root.filter = value }
-        }
-
-        Row {
-          id: listButtons
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(4)
-
-          Button {
-            iconText: "󰄭"
-            visible: root.unread > 0
+          ButtonGroup {
+            id: filters
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            focusable: false
             foreground: Commons.Color.popups.text
-            tooltipText: strings.t("action.markRead")
-            onClicked: root.markAllRead()
+            fontSize: Style.font.bodySmall
+            value: root.filter
+            options: [
+              { value: "all", label: strings.t("filter.all") },
+              { value: "unread", label: strings.t("filter.unread") }
+            ]
+            onChanged: function(value) { root.filter = value }
           }
 
-          Button {
-            iconText: "󰗩"
-            foreground: Commons.Color.popups.text
-            tooltipText: strings.t("action.clearAll")
-            onClicked: root.clearAll()
+          Row {
+            id: listButtons
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(4)
+
+            Button {
+              iconText: "󰄭"
+              visible: root.unread > 0
+              foreground: Commons.Color.popups.text
+              tooltipText: strings.t("action.markRead")
+              onClicked: root.markAllRead()
+            }
+
+            Button {
+              iconText: "󰗩"
+              foreground: Commons.Color.popups.text
+              tooltipText: strings.t("action.clearAll")
+              onClicked: root.clearAll()
+            }
           }
         }
-      }
 
-      Text {
-        width: parent.width
-        visible: root.rows.length === 0
-        topPadding: Style.space(18)
-        bottomPadding: Style.space(18)
-        horizontalAlignment: Text.AlignHCenter
-        textFormat: Text.PlainText
-        text: "󰂜\n" + (root.unreadOnly && root.total > 0 ? strings.t("empty.unread") : strings.t("empty"))
-        color: Commons.Color.popups.text
-        opacity: 0.6
-        lineHeight: 1.4
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-      }
+        Text {
+          width: parent.width
+          visible: root.rows.length === 0
+          topPadding: Style.space(18)
+          bottomPadding: Style.space(18)
+          horizontalAlignment: Text.AlignHCenter
+          textFormat: Text.PlainText
+          text: "󰂜\n" + (root.unreadOnly && root.total > 0 ? strings.t("empty.unread") : strings.t("empty"))
+          color: Commons.Color.popups.text
+          opacity: 0.6
+          lineHeight: 1.4
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
 
-      Flickable {
-        id: flick
-        width: parent.width
-        visible: root.rows.length > 0
-        height: Math.min(list.implicitHeight, Style.space(520))
-        contentWidth: width
-        contentHeight: list.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
+        Flickable {
+          id: flick
+          width: parent.width
+          visible: root.rows.length > 0
+          height: Math.min(list.implicitHeight, Style.space(520))
+          contentWidth: width
+          contentHeight: list.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          interactive: contentHeight > height
 
-        WheelScroll { flickable: flick; stepHeight: Style.space(40) }
+          WheelScroll { flickable: flick; stepHeight: Style.space(40) }
 
-        Column {
-          id: list
-          width: flick.width
-          spacing: Style.space(2)
+          Column {
+            id: list
+            width: flick.width
+            spacing: Style.space(2)
 
-          Repeater {
-            // Built only while open: the popup exists on every monitor.
-            model: popup.visible ? root.rows : []
+            Repeater {
+              model: root.rows
 
-            Column {
-              id: item
-              required property var modelData
-              width: list.width
-              spacing: Style.space(2)
+              Column {
+                id: item
+                required property var modelData
+                width: list.width
+                spacing: Style.space(2)
 
-              PanelSectionHeader {
-                visible: item.modelData.header !== ""
-                width: parent.width
-                topPadding: Style.space(6)
-                bottomPadding: Style.space(4)
-                elide: Text.ElideRight
-                text: item.modelData.header
-                foreground: Commons.Color.popups.text
-                font.capitalization: Font.AllUppercase
-              }
+                PanelSectionHeader {
+                  visible: item.modelData.header !== ""
+                  width: parent.width
+                  topPadding: Style.space(6)
+                  bottomPadding: Style.space(4)
+                  elide: Text.ElideRight
+                  text: item.modelData.header
+                  foreground: Commons.Color.popups.text
+                  font.capitalization: Font.AllUppercase
+                }
 
-              NotificationRow {
-                width: parent.width
-                entry: item.modelData.entry
-                timeText: root.timeText(item.modelData.entry.ts)
-                showPicture: root.showPictures
-                appLibrary: root.bar && root.bar.shell ? root.bar.shell.appLibrary : null
-                clickable: !!(root.actionable[entry.id] && root.actionable[entry.id].click)
-                actionLabels: root.actionable[entry.id] ? root.actionable[entry.id].labels : []
-                onActivated: { root.runCommand(entry.id, -1); root.close() }
-                onActionPressed: function(index) { root.runCommand(entry.id, index); root.close() }
-                onRemoved: root.removeEntry(entry.id)
+                NotificationRow {
+                  width: parent.width
+                  entry: item.modelData.entry
+                  timeText: root.timeText(item.modelData.entry.ts)
+                  showPicture: root.showPictures
+                  appLibrary: root.bar && root.bar.shell ? root.bar.shell.appLibrary : null
+                  clickable: !!(root.actionable[entry.id] && root.actionable[entry.id].click)
+                  actionLabels: root.actionable[entry.id] ? root.actionable[entry.id].labels : []
+                  onActivated: { root.runCommand(entry.id, -1); root.close() }
+                  onActionPressed: function(index) { root.runCommand(entry.id, index); root.close() }
+                  onRemoved: root.removeEntry(entry.id)
+                }
               }
             }
           }

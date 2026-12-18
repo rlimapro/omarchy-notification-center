@@ -31,6 +31,11 @@ there is no place to look back at what arrived. This plugin adds one:
 | Right  | Mark all as read |
 | Middle | Toggle Do Not Disturb |
 
+## Keyboard
+
+With the list open: Up / Down (or k / j) scroll it, Tab and Shift+Tab move to the
+neighbouring panel, Escape closes it.
+
 ## IPC
 
 ```bash
