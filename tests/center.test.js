@@ -1,7 +1,7 @@
 // node tests/center.test.js — exercises Center.js without the shell.
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Center.js"), "utf8").replace(".pragma library", "")
-const C = new Function(src + "; return { commandFor, liveActions, expiresIn, visible, hasLegacyFields, stored, parseDaemonHistory, parseStore, serialiseStore, merge, unreadCount, markAllRead, remove, clearAll, prune, plain, dayKey, ago, emptyState }")()
+const C = new Function(src + "; return { commandFor, liveActions, iconCandidates, expiresIn, visible, hasLegacyFields, stored, parseDaemonHistory, parseStore, serialiseStore, merge, unreadCount, markAllRead, remove, clearAll, prune, plain, dayKey, ago, emptyState }")()
 
 const HOME = "/home/u"
 const now = 1797514500
@@ -153,6 +153,19 @@ test("the unread filter lists only unread entries within retention", () => {
   assert.deepStrictEqual(C.visible(st, now, 7, true).map(e => e.key), ["a", "c"])
   assert.deepStrictEqual(C.visible(st, now + 2 * 86400, 7, true).map(e => e.key), ["a"])
   assert.deepStrictEqual(C.visible(C.markAllRead(st), now, 7, true), [])
+})
+
+test("icon names go from the sender's own to the installed app's", () => {
+  const names = (o) => C.iconCandidates(Object.assign({ app: "", source: "", appIcon: "" }, o))
+  assert.deepStrictEqual(names({ app: "Element", source: "Element", appIcon: "Element" }), { themed: ["Element", "element"], entries: ["Element"] })
+  assert.deepStrictEqual(names({ app: "Telegram Desktop", source: "Telegram Desktop" }), { themed: ["telegram-desktop"], entries: ["Telegram Desktop"] })
+  // a site before its browser, and never matched loosely against the apps
+  assert.deepStrictEqual(names({ app: "Google Chrome", source: "app.slack.com", appIcon: "google-chrome" }),
+    { themed: ["app.slack.com", "slack", "google-chrome"], entries: ["google-chrome", "Google Chrome"] })
+  assert.deepStrictEqual(names({ app: "Omarchy", source: "Omarchy", appIcon: "battery-caution" }), { themed: ["battery-caution"], entries: ["battery-caution"] })
+  assert.deepStrictEqual(names({}), { themed: [], entries: [] })
+  // no paths or markup reach the icon lookup
+  assert.deepStrictEqual(names({ app: "../../etc/x" , source: "../../etc/x" }).themed.filter(n => n.includes("/")), [])
 })
 
 test("real daemon history parses", () => {

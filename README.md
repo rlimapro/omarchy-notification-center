@@ -11,8 +11,11 @@ there is no place to look back at what arrived. This plugin adds one:
   itself, screenshots and screen recordings, calendar alerts, and what Do Not Disturb
   or a fullscreen window held back.
 - **Unread marks**: a notification that timed out or never reached the screen is
-  unread; one you clicked or dismissed is not. The bell turns into a badge, in the
-  theme's alert color, with the count beside it.
+  unread; one you clicked or dismissed is not. Its card is tinted with the theme's
+  accent and carries a dot, and the bell turns into a badge, in the theme's alert color,
+  with the count beside it.
+- **The app's own icon**, looked up as Omarchy's toasts do: by the name the app sent,
+  then by its launcher entry, else the app's initial.
 - **Popup list** grouped by day, newest first: click a row to do what the toast would
   have done (open the screenshot, join the Meet…) or use its buttons, for a day, while
   Omarchy still knows the notification; × forgets it.

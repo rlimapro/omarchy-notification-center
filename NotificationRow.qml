@@ -3,6 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Center.js" as Center
 
 // One notification in the center: its app's icon, where and when it came from,
 // what it said, the screenshot it announced, and its buttons. Clicking the row
@@ -27,32 +28,41 @@ Item {
   property bool clickable: false
   property var actionLabels: []
   readonly property bool hot: hover.hovered
+  readonly property color markColor: entry.urgency === 2 ? Commons.Color.urgent : Commons.Color.accent
+
+  // The library answers an unknown name with a generic icon: that is a miss.
+  function lookUp(name) {
+    if (!name) return ""
+    if (name.charAt(0) === "/") return Util.fileUrl(name)
+    if (!appLibrary) return String(Quickshell.iconPath(name, true))
+    var found = String(appLibrary.iconSource(name) || "")
+    return found !== String(appLibrary.iconSource("") || "") ? found : ""
+  }
   readonly property string iconSource: {
-    if (!entry.appIcon) return ""
-    var path = Quickshell.iconPath(entry.appIcon, true)
-    if (path) return String(path)
-    return appLibrary ? String(appLibrary.iconSource(entry.appIcon) || "") : ""
+    var installed = DesktopEntries.applications.values.length  // look again when apps change
+    var names = Center.iconCandidates(entry)
+    for (var i = 0; i < names.themed.length; i++) {
+      var themed = lookUp(names.themed[i])
+      if (themed) return themed
+    }
+    for (var j = 0; j < names.entries.length; j++) {
+      var app = DesktopEntries.heuristicLookup(names.entries[j])
+      var icon = app ? lookUp(String(app.icon || "")) : ""
+      if (icon) return icon
+    }
+    return ""
   }
 
   implicitHeight: content.implicitHeight + Style.space(8) * 2
 
+  // Every notification sits on a card of its own, all the same size; an unread
+  // one is tinted with the colour of its dot.
   Rectangle {
     anchors.fill: parent
     radius: Style.spacing.labelGap
     color: row.hot && row.clickable ? Style.hoverFillFor(row.foreground, Commons.Color.accent)
-         : row.entry.unread ? Style.normalFillFor(row.foreground, Commons.Color.accent)
-         : "transparent"
-  }
-
-  // The unread mark: a short accent rule on the leading edge.
-  Rectangle {
-    visible: row.entry.unread
-    x: LayoutMirroring.enabled ? parent.width - width : 0
-    anchors.verticalCenter: parent.verticalCenter
-    width: Style.space(3)
-    height: parent.height - Style.space(12)
-    radius: width / 2
-    color: row.entry.urgency === 2 ? Commons.Color.urgent : Commons.Color.accent
+         : row.entry.unread ? Util.alpha(row.markColor, 0.16)
+         : Style.normalFillFor(row.foreground, Commons.Color.accent)
   }
 
   HoverHandler { id: hover }
@@ -71,7 +81,7 @@ Item {
     width: parent.width - Style.space(10) - Style.space(6)
     spacing: Style.space(10)
 
-    // App icon, else the glyph the sender chose, else a bell.
+    // App icon, else the glyph the sender chose, else the app's initial, else a bell.
     Item {
       id: iconBox
       width: Style.space(28)
@@ -93,7 +103,7 @@ Item {
         anchors.centerIn: parent
         visible: appImage.status !== Image.Ready
         textFormat: Text.PlainText
-        text: row.entry.glyph || "󰂚"
+        text: row.entry.glyph || String.fromCodePoint((row.entry.source || row.entry.app || "󰂚").codePointAt(0)).toUpperCase()
         color: row.entry.urgency === 2 ? Commons.Color.urgent : row.foreground
         font.family: row.fontFamily
         font.pixelSize: Style.font.iconLarge
@@ -136,6 +146,19 @@ Item {
           enabled: row.hot
           Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
           onClicked: row.removed()
+        }
+
+        // The unread mark: a dot where the × shows on hover, so a row looks
+        // and measures the same read or unread.
+        Rectangle {
+          anchors.centerIn: closeButton
+          visible: row.entry.unread
+          opacity: row.hot ? 0 : 1
+          width: Style.space(7)
+          height: width
+          radius: width / 2
+          color: row.markColor
+          Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
         }
       }
 

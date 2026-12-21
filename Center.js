@@ -99,6 +99,36 @@ function actionsFrom(value) {
   return out
 }
 
+// The names an entry's icon may go by, best first, as the shell's own toasts
+// look them up: `themed` in the icon theme, `entries` among the installed apps.
+// Element sends "Element", but its icon is io.element.Element, which only its
+// desktop entry tells. A browser notification shows its site, by exact icon
+// name only, before the browser. Omarchy's own notices name no app.
+function iconSlug(text) {
+  return String(text || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "")
+}
+
+function siteNames(source) {
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(source)) return []
+  var host = source.toLowerCase()
+  var labels = host.split(".").filter(function(l) { return ["www", "app", "web", "my", "m"].indexOf(l) < 0 })
+  return [host].concat(labels.length >= 2 ? [labels[labels.length - 2]] : [], labels.slice(0, 1))
+}
+
+function iconCandidates(entry) {
+  var appIcon = entry.appIcon || "", source = entry.source || "", app = entry.app || ""
+  if (app === "Omarchy" || app === "notify-send") app = source = ""
+  var site = source !== app ? siteNames(source) : []
+  var themed = site.length ? site.slice() : [appIcon]
+  var own = [appIcon, source, app]
+  own.forEach(function(name) { themed.push(name, iconSlug(name)) })
+  function unique(names) { return names.filter(function(n, i) { return n && names.indexOf(n) === i }) }
+  return {
+    themed: unique(themed.filter(function(n) { return ICON_NAME.test(n) && n.charAt(0) !== "." })),
+    entries: unique(site.length ? [appIcon, app] : own)
+  }
+}
+
 // A screenshot notification opens the file it saved; that file is the
 // thumbnail. Only a picture under the user's home counts.
 function validPicture(p, home) {

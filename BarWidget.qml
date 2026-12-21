@@ -466,7 +466,7 @@ BarWidget {
           Column {
             id: list
             width: flick.width
-            spacing: Style.space(2)
+            spacing: Style.space(8)
 
             Repeater {
               model: root.rows
